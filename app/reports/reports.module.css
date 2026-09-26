@@ -873,3 +873,71 @@ tfoot .stickyName {
     padding: 10px 14px 14px;
   }
 }
+
+
+/* ============================================================
+   BUILD 3G.2 — EDITABLE HOURS AUDIT GRID
+   ============================================================ */
+
+.hourEditHelp {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  border-top: 1px solid #2d3945;
+  border-bottom: 1px solid #2d3945;
+  background: #101720;
+  padding: 9px 20px;
+  color: #8d9aa8;
+  font-size: 8px;
+}
+
+.hourEditHelp strong {
+  color: #dce3e9;
+}
+
+.hourSaveMessage {
+  color: var(--cyan) !important;
+}
+
+.detailHoursInput {
+  width: 74px;
+  min-height: 34px;
+  border: 1px solid #3b4857;
+  border-radius: 6px;
+  background: #080e14;
+  color: var(--cyan);
+  padding: 6px 8px;
+  font-size: 10px;
+  font-weight: 950;
+  text-align: right;
+}
+
+.detailHoursInput:hover:not(:disabled) {
+  border-color: #5b6a79;
+}
+
+.detailHoursInput:focus {
+  border-color: var(--cyan);
+  outline: none;
+  background: #0b171d;
+}
+
+.detailHoursInput:disabled {
+  opacity: .48;
+  cursor: not-allowed;
+}
+
+.detailTable tbody tr:focus-within td {
+  background: #111b24;
+}
+
+@media (max-width: 700px) {
+  .hourEditHelp {
+    padding: 9px 14px;
+  }
+
+  .detailHoursInput {
+    width: 68px;
+  }
+}

@@ -40,6 +40,7 @@ type TimeEntryRow = {
 };
 
 type HistoricalRow = {
+  id: string;
   member_id: string;
   work_date: string;
   category_name: string;
@@ -199,7 +200,7 @@ export async function GET(request: Request) {
       supabase
         .from("historical_work_log")
         .select(
-          "member_id, work_date, category_name, project_name, task_name, minutes, work_type, description"
+          "id, member_id, work_date, category_name, project_name, task_name, minutes, work_type, description"
         )
         .eq("member_id", memberId),
     ]);
@@ -269,14 +270,7 @@ export async function GET(request: Request) {
       if (entryDivision !== division) continue;
 
       entries.push({
-        id: [
-          "historical",
-          entry.work_date,
-          entry.project_name,
-          entry.task_name,
-          entry.minutes,
-          entries.length,
-        ].join("|"),
+        id: entry.id,
         date: parts.dateKey,
         project: entry.project_name || "Unassigned Project",
         task: entry.task_name || entry.work_type || "Historical Activity",
@@ -367,3 +361,107 @@ export async function GET(request: Request) {
     );
   }
 }
+
+type HoursUpdateBody = {
+  actor_member_id?: string;
+  entry_id?: string;
+  source?: "Current Task" | "Historical";
+  minutes?: number;
+};
+
+export async function PATCH(request: Request) {
+  if (!(await hasTeamAccess())) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  try {
+    const body = (await request.json()) as HoursUpdateBody;
+
+    const actorMemberId = body.actor_member_id?.trim() ?? "";
+    const entryId = body.entry_id?.trim() ?? "";
+    const source = body.source;
+    const minutes = Number(body.minutes);
+
+    if (!actorMemberId) {
+      return NextResponse.json(
+        { error: "Select yourself under Working As before editing hours." },
+        { status: 400 }
+      );
+    }
+
+    if (!entryId || !source) {
+      return NextResponse.json(
+        { error: "Time entry information is incomplete." },
+        { status: 400 }
+      );
+    }
+
+    if (!Number.isInteger(minutes) || minutes <= 0 || minutes > 1440) {
+      return NextResponse.json(
+        { error: "Hours must be greater than 0 and no more than 24." },
+        { status: 400 }
+      );
+    }
+
+    const supabase = createAdminClient();
+
+    const { data: actor, error: actorError } = await supabase
+      .from("team_members")
+      .select("id, active")
+      .eq("id", actorMemberId)
+      .maybeSingle();
+
+    if (actorError) throw actorError;
+
+    if (!actor || actor.active === false) {
+      return NextResponse.json(
+        { error: "Only an active team member can edit hours." },
+        { status: 403 }
+      );
+    }
+
+    if (source === "Historical") {
+      const { data: updated, error: updateError } = await supabase
+        .from("historical_work_log")
+        .update({ minutes })
+        .eq("id", entryId)
+        .select("id")
+        .maybeSingle();
+
+      if (updateError) throw updateError;
+
+      if (!updated) {
+        return NextResponse.json(
+          { error: "Historical hour entry not found." },
+          { status: 404 }
+        );
+      }
+    } else {
+      const { data: updated, error: updateError } = await supabase
+        .from("time_entries")
+        .update({ minutes })
+        .eq("id", entryId)
+        .select("id")
+        .maybeSingle();
+
+      if (updateError) throw updateError;
+
+      if (!updated) {
+        return NextResponse.json(
+          { error: "Current task hour entry not found." },
+          { status: 404 }
+        );
+      }
+    }
+
+    return NextResponse.json({ ok: true, minutes });
+  } catch (error) {
+    console.error("Person hours update failed:", error);
+
+    return NextResponse.json(
+      { error: "Unable to update hours." },
+      { status: 500 }
+    );
+  }
+}
+

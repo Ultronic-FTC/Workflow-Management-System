@@ -85,6 +85,15 @@ function totalHours(minutes: number) {
   }).format(value);
 }
 
+function editableHours(minutes: number) {
+  const value = minutes / 60;
+
+  return value
+    .toFixed(2)
+    .replace(/\.00$/, "")
+    .replace(/(\.\d)0$/, "$1");
+}
+
 function detailDate(value: string) {
   const match = value.match(/^(\d{4})-(\d{2})-(\d{2})$/);
 
@@ -244,17 +253,24 @@ function PersonHoursDetailModal({
   memberName,
   year,
   division,
+  actorMemberId,
+  onChanged,
   onClose,
 }: {
   memberId: string;
   memberName: string;
   year: number;
   division: "operational" | "technical";
+  actorMemberId: string;
+  onChanged: () => Promise<void>;
   onClose: () => void;
 }) {
   const [detail, setDetail] = useState<PersonDetailPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [hourDrafts, setHourDrafts] = useState<Record<string, string>>({});
+  const [savingEntryId, setSavingEntryId] = useState<string | null>(null);
+  const [saveMessage, setSaveMessage] = useState("");
 
   useEffect(() => {
     let cancelled = false;
@@ -289,6 +305,16 @@ function PersonHoursDetailModal({
 
         if (!cancelled) {
           setDetail(payload);
+          setHourDrafts(
+            Object.fromEntries(
+              payload.entries.map(
+                (entry: PersonDetailPayload["entries"][number]) => [
+                  entry.id,
+                  editableHours(entry.hours_minutes),
+                ]
+              )
+            )
+          );
         }
       } catch (loadError) {
         if (!cancelled) {
@@ -310,6 +336,122 @@ function PersonHoursDetailModal({
     };
   }, [memberId, year, division]);
 
+  async function saveEntryHours(
+    entry: PersonDetailPayload["entries"][number]
+  ) {
+    const raw = (hourDrafts[entry.id] ?? "").trim();
+    const enteredHours = Number(raw);
+
+    if (!actorMemberId) {
+      setSaveMessage(
+        "Select yourself under Working As before editing hours."
+      );
+      return;
+    }
+
+    if (
+      !Number.isFinite(enteredHours) ||
+      enteredHours <= 0 ||
+      enteredHours > 24
+    ) {
+      setSaveMessage(
+        `Enter valid hours for ${detailDate(entry.date)} (greater than 0, up to 24).`
+      );
+      setHourDrafts((current) => ({
+        ...current,
+        [entry.id]: editableHours(entry.hours_minutes),
+      }));
+      return;
+    }
+
+    const minutes = Math.round(enteredHours * 60);
+
+    if (minutes === entry.hours_minutes) {
+      setHourDrafts((current) => ({
+        ...current,
+        [entry.id]: editableHours(entry.hours_minutes),
+      }));
+      return;
+    }
+
+    setSavingEntryId(entry.id);
+    setSaveMessage("");
+
+    try {
+      const response = await fetch("/api/reports/person-detail", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          actor_member_id: actorMemberId,
+          entry_id: entry.id,
+          source: entry.source,
+          minutes,
+        }),
+      });
+
+      const payload = await response.json();
+
+      if (!response.ok) {
+        throw new Error(payload.error ?? "Unable to update hours.");
+      }
+
+      setDetail((current) => {
+        if (!current) return current;
+
+        const entries = current.entries.map((item) =>
+          item.id === entry.id
+            ? { ...item, hours_minutes: minutes }
+            : item
+        );
+
+        const monthMinutes = Array(12).fill(0);
+
+        for (const item of entries) {
+          const match = item.date.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+
+          if (match) {
+            const monthIndex = Number(match[2]) - 1;
+            monthMinutes[monthIndex] += item.hours_minutes;
+          }
+        }
+
+        return {
+          ...current,
+          entries,
+          month_minutes: monthMinutes,
+          total_minutes: entries.reduce(
+            (sum, item) => sum + item.hours_minutes,
+            0
+          ),
+        };
+      });
+
+      setHourDrafts((current) => ({
+        ...current,
+        [entry.id]: editableHours(minutes),
+      }));
+
+      setSaveMessage(
+        `Saved ${editableHours(minutes)} hrs for ${detailDate(entry.date)}.`
+      );
+
+      await onChanged();
+    } catch (saveError) {
+      setSaveMessage(
+        saveError instanceof Error
+          ? saveError.message
+          : "Unable to update hours."
+      );
+
+      setHourDrafts((current) => ({
+        ...current,
+        [entry.id]: editableHours(entry.hours_minutes),
+      }));
+    } finally {
+      setSavingEntryId(null);
+    }
+  }
+
   const divisionLabel =
     division === "technical" ? "Technical" : "Operations";
 
@@ -327,8 +469,8 @@ function PersonHoursDetailModal({
             <p>{divisionLabel.toUpperCase()} · {year}</p>
             <h2>{memberName} — Hours Detail</h2>
             <span>
-              Use this view to verify every date and hour included in the
-              pivot-table total.
+              Verify every date and hour included in the pivot total. Hours
+              are editable directly in the grid.
             </span>
           </div>
 
@@ -374,6 +516,21 @@ function PersonHoursDetailModal({
               ))}
             </div>
 
+            <div className={styles.hourEditHelp}>
+              <span>
+                Edit any Hours cell, then press Enter or click outside the
+                cell to save.
+              </span>
+              {!actorMemberId && (
+                <strong>Select yourself under Working As to edit.</strong>
+              )}
+              {saveMessage && (
+                <strong className={styles.hourSaveMessage}>
+                  {saveMessage}
+                </strong>
+              )}
+            </div>
+
             <div className={styles.detailTableScroller}>
               <table className={styles.detailTable}>
                 <thead>
@@ -410,7 +567,47 @@ function PersonHoursDetailModal({
                         </span>
                       </td>
                       <td className={styles.detailHours}>
-                        {hours(entry.hours_minutes)}
+                        <input
+                          className={styles.detailHoursInput}
+                          type="number"
+                          min="0.01"
+                          max="24"
+                          step="any"
+                          value={
+                            hourDrafts[entry.id] ??
+                            editableHours(entry.hours_minutes)
+                          }
+                          onChange={(event) =>
+                            setHourDrafts((current) => ({
+                              ...current,
+                              [entry.id]: event.target.value,
+                            }))
+                          }
+                          onBlur={() => saveEntryHours(entry)}
+                          onKeyDown={(event) => {
+                            if (event.key === "Enter") {
+                              event.preventDefault();
+                              event.currentTarget.blur();
+                            }
+
+                            if (event.key === "Escape") {
+                              setHourDrafts((current) => ({
+                                ...current,
+                                [entry.id]: editableHours(
+                                  entry.hours_minutes
+                                ),
+                              }));
+                              event.currentTarget.blur();
+                            }
+                          }}
+                          disabled={
+                            !actorMemberId ||
+                            savingEntryId === entry.id
+                          }
+                          aria-label={`Hours for ${entry.task} on ${detailDate(
+                            entry.date
+                          )}`}
+                        />
                       </td>
                     </tr>
                   ))}
@@ -1005,6 +1202,8 @@ export default function ReportsPage() {
           memberName={personDetail.memberName}
           year={data.year}
           division={personDetail.division}
+          actorMemberId={currentUser?.id ?? ""}
+          onChanged={() => loadReports({ silent: true })}
           onClose={() => setPersonDetail(null)}
         />
       )}
